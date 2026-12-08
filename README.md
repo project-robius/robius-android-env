@@ -15,6 +15,13 @@ This crate exists for two kinds of downstream users:
 2. The platform feature "middleware" crates that need to access the current activity
    and JNI environment from Rust code in order to interact with the Android platform.
 
+## What middleware crates get
+* `with_activity()`: the JNI env and the current Activity.
+* `with_application_context()`: the JNI env and the app's Application context,
+  which also works in a process that Android started without an Activity, e.g. for a broadcast.
+* `intent_components()`, `register_intent_handler()` and `register_job_handler()`:
+  the UI toolkit's Android components that hand intents and jobs to Rust, if it ships any.
+
 ## Supported UI toolkits
 * [Makepad]: enable the `makepad` Cargo feature.
 * UI toolkits compatible with [ndk-context]: supported by default.

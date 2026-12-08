@@ -10,6 +10,13 @@
 //! 2. The platform feature "middleware" crates that need to access the current activity
 //!    and JNI environment from Rust code in order to interact with the Android platform.
 //!
+//! ## What middleware crates get
+//! * [`with_activity()`]: the JNI env and the current Activity.
+//! * [`with_application_context()`]: the JNI env and the app's Application context,
+//!   which also works in a process that Android started without an Activity, e.g. for a broadcast.
+//! * [`intent_components()`], [`register_intent_handler()`] and [`register_job_handler()`]:
+//!   the UI toolkit's Android components that hand intents and jobs to Rust, if it ships any.
+//!
 //! ## Supported UI toolkits
 //! * [Makepad]: enable the `makepad` Cargo feature.
 //! * UI toolkits compatible with [ndk-context]: supported by default.
@@ -40,16 +47,125 @@ pub mod sys {
     pub use jni::sys::{jobject, JNIEnv};
 }
 
-/// Invokes the given closure `f` with the current JNI environment
-/// and the current activity.
+/// Runs `f` with the JNI env and the current Activity.
 ///
-/// Returns `None` upon error, including:
-/// * If the function that gets the current activity and JNI environment
-///   has not been set.
-/// * If the current JNI environment cannot be obtained.
+/// Errors with `Error::NullPtr("activity")` when there's none,
+/// e.g. in a process that Android started for a broadcast.
 pub fn with_activity<F, R>(f: F) -> Result<R>
 where
     F: for<'a, 'b, 'c, 'd> FnOnce(&'a mut JNIEnv<'b>, &'c JObject<'d>) -> R,
 {
     inner::with_activity_inner(f)
+}
+
+/// Runs `f` with the JNI env and the app's Application context, which works with no Activity.
+pub fn with_application_context<F, R>(f: F) -> Result<R>
+where
+    F: for<'a, 'b, 'c, 'd> FnOnce(&'a mut JNIEnv<'b>, &'c JObject<'d>) -> R,
+{
+    inner::with_application_context_inner(f)
+}
+
+/// The UI toolkit's manifest components that hand intents and jobs to Rust, as Java class names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IntentComponents {
+    /// A non-exported `BroadcastReceiver`, which Android starts the process for.
+    pub receiver: &'static str,
+    /// A non-exported, invisible `Activity` that hands its intent over and finishes.
+    pub activity: &'static str,
+    /// A `JobService` that hands each job to the handler registered for its id.
+    pub job_service: &'static str,
+}
+
+/// Returns the toolkit's components, or `None` if it ships none, as on ndk-context hosts.
+///
+/// The app's manifest has to declare a component before anything can target it, so check that first.
+pub fn intent_components() -> Option<IntentComponents> {
+    inner::intent_components()
+}
+
+/// Which kind of component received an intent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum IntentSource {
+    /// The [`IntentComponents::receiver`] got a broadcast.
+    Receiver,
+    /// The [`IntentComponents::activity`] was started, as a notification tap does.
+    Activity,
+}
+
+/// An intent a toolkit component received.
+///
+/// `env` and `intent` are only valid during the handler call.
+pub struct RawIntent {
+    pub env: *mut sys::JNIEnv,
+    pub intent: sys::jobject,
+    pub source: IntentSource,
+    /// `Some` for receiver deliveries, and keeps the process running until it's dropped.
+    pub keep_alive: Option<Box<dyn KeepAliveHandle>>,
+}
+
+/// Keeps the process running while it's held.
+pub trait KeepAliveHandle: Send + Sync + 'static {
+    /// Runs `f` once if the OS takes the process's running time back before the handle drops.
+    fn on_expiring(&self, f: Box<dyn FnOnce() + Send>);
+}
+
+/// A job the toolkit's job service started for a registered job id.
+pub struct RawJob {
+    pub job_id: i32,
+    pub is_expedited: bool,
+    pub handle: Box<dyn JobHandle>,
+}
+
+/// A running job; dropping it without calling `finish` asks for another run.
+pub trait JobHandle: Send + Sync + 'static {
+    /// Runs `f` once if the OS stops the job early (a time limit, or a lost constraint).
+    fn on_stopping(&self, f: Box<dyn FnOnce() + Send>);
+    /// Tells the OS the job is done, with `retry` asking for another run with backoff.
+    fn finish(self: Box<Self>, retry: bool);
+}
+
+/// Routes intents with this action to `handler`, which runs on the main thread and must be quick.
+///
+/// Returns false, keeping the first one, if the action already has a handler.
+/// `handler` is never called on hosts without [`intent_components()`].
+pub fn register_intent_handler(
+    action: &'static str,
+    handler: impl Fn(RawIntent) + Send + Sync + 'static,
+) -> bool {
+    inner::register_intent_handler(action, handler)
+}
+
+/// Routes jobs with this id to `handler`, like [`register_intent_handler()`]; false if the id is taken.
+pub fn register_job_handler(job_id: i32, handler: impl Fn(RawJob) + Send + Sync + 'static) -> bool {
+    inner::register_job_handler(job_id, handler)
+}
+
+/// Runs `f` with the Application context that `context.getApplicationContext()` returns.
+fn with_application_context_of<F, R>(env: &mut JNIEnv, context: &JObject, f: F) -> Result<R>
+where
+    F: for<'a, 'b, 'c, 'd> FnOnce(&'a mut JNIEnv<'b>, &'c JObject<'d>) -> R,
+{
+    // A pending exception is the caller's, and we can't make JNI calls on top of it.
+    if env.exception_check()? {
+        return Err(Error::JavaException);
+    }
+    let application_context = match env
+        .call_method(context, "getApplicationContext", "()Landroid/content/Context;", &[])
+        .and_then(|context| context.l())
+    {
+        Ok(application_context) => env.auto_local(application_context),
+        Err(error) => {
+            // This logs the exception and clears it, so the thread's next JNI call still works.
+            if matches!(error, Error::JavaException) {
+                let _ = env.exception_describe();
+            }
+            return Err(error);
+        }
+    };
+    if application_context.is_null() {
+        return Err(Error::NullPtr("application context"));
+    }
+    Ok(f(env, &application_context))
 }
