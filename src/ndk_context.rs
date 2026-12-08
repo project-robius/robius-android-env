@@ -7,7 +7,7 @@
 //! [ndk-context]: https://docs.rs/ndk-context/latest/ndk_context/
 //! [`AndroidContext`]: https://docs.rs/ndk-context/latest/ndk_context/struct.AndroidContext.html
 
-use std::sync::{Mutex, PoisonError};
+use std::{panic::catch_unwind, sync::{Mutex, PoisonError}};
 use crate::{Error, IntentComponents, JavaVM, JNIEnv, JObject, RawIntent, RawJob};
 
 type IntentHandler = Box<dyn Fn(RawIntent) + Send + Sync>;
@@ -49,12 +49,15 @@ pub fn register_job_handler(job_id: i32, handler: impl Fn(RawJob) + Send + Sync 
     register_handler(&JOB_HANDLERS, job_id, Box::new(handler))
 }
 
-/// Runs `f` with the JNI env and ndk-context's context, or errors with `null_error` if it's null.
+/// Runs `f` with the JNI env and ndk-context's context, or errors with `null_error` if there's none.
 fn with_ndk_context<F, R>(null_error: &'static str, f: F) -> crate::Result<R>
 where
     F: for<'a, 'b, 'c, 'd> FnOnce(&'a mut JNIEnv<'b>, &'c JObject<'d>) -> R,
 {
-    let android_context = ndk_context::android_context();
+    // ndk-context panics while its context isn't set,
+    // which we turn into an error unless panics abort.
+    let android_context = catch_unwind(ndk_context::android_context)
+        .map_err(|_| Error::NullPtr(null_error))?;
     if android_context.context().is_null() {
         return Err(Error::NullPtr(null_error));
     }

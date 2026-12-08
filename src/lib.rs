@@ -13,7 +13,7 @@
 //! ## What middleware crates get
 //! * [`with_activity()`]: the JNI env and the current Activity.
 //! * [`with_application_context()`]: the JNI env and the app's Application context,
-//!   which also works in a process that Android started without an Activity, e.g. for a broadcast.
+//!   which on Makepad also works with no Activity, e.g. in a process started for a broadcast.
 //! * [`intent_components()`], [`register_intent_handler()`] and [`register_job_handler()`]:
 //!   the UI toolkit's Android components that hand intents and jobs to Rust, if it ships any.
 //!
@@ -27,6 +27,8 @@
 //! However, either your application code or the UI toolkit must manually initialize the Android context
 //! owned by [ndk-context], i.e., by invoking [`initialize_android_context()`](https://docs.rs/ndk-context/latest/ndk_context/fn.initialize_android_context.html).
 //! Some UI toolkits automatically do this for you, typically via the [ndk-glue] crate.
+//! While it isn't set, ndk-context panics when asked for it; this crate catches that
+//! and returns an error instead, unless your app sets `panic = "abort"`.
 //!
 //! [Makepad]: https://github.com/makepad/makepad/
 //! [ndk-context]: https://docs.rs/ndk-context/latest/ndk_context/
@@ -49,8 +51,8 @@ pub mod sys {
 
 /// Runs `f` with the JNI env and the current Activity.
 ///
-/// Errors with `Error::NullPtr("activity")` when there's none,
-/// e.g. in a process that Android started for a broadcast.
+/// Errors with `Error::NullPtr("activity")` when there's none, e.g. in a process that Android
+/// started for a broadcast, or on an ndk-context host whose context isn't set.
 pub fn with_activity<F, R>(f: F) -> Result<R>
 where
     F: for<'a, 'b, 'c, 'd> FnOnce(&'a mut JNIEnv<'b>, &'c JObject<'d>) -> R,
@@ -58,7 +60,10 @@ where
     inner::with_activity_inner(f)
 }
 
-/// Runs `f` with the JNI env and the app's Application context, which works with no Activity.
+/// Runs `f` with the JNI env and the app's Application context.
+///
+/// On Makepad, this works with no Activity, e.g. in a process started for a broadcast.
+/// On ndk-context hosts we get it from the host's context, so it errors while that isn't set.
 pub fn with_application_context<F, R>(f: F) -> Result<R>
 where
     F: for<'a, 'b, 'c, 'd> FnOnce(&'a mut JNIEnv<'b>, &'c JObject<'d>) -> R,
@@ -107,7 +112,8 @@ pub struct RawIntent {
 
 /// Keeps the process running while it's held.
 pub trait KeepAliveHandle: Send + Sync + 'static {
-    /// Runs `f` once if the OS takes the process's running time back before the handle drops.
+    /// Runs `f` once if the OS takes the process's running time back before the handle drops:
+    /// on the main thread, or right away on this thread if that already happened.
     fn on_expiring(&self, f: Box<dyn FnOnce() + Send>);
 }
 
@@ -120,7 +126,8 @@ pub struct RawJob {
 
 /// A running job; dropping it without calling `finish` asks for another run.
 pub trait JobHandle: Send + Sync + 'static {
-    /// Runs `f` once if the OS stops the job early (a time limit, or a lost constraint).
+    /// Runs `f` once if the OS stops the job early (a time limit, or a lost constraint):
+    /// on the main thread, or right away on this thread if that already happened.
     fn on_stopping(&self, f: Box<dyn FnOnce() + Send>);
     /// Tells the OS the job is done, with `retry` asking for another run with backoff.
     fn finish(self: Box<Self>, retry: bool);
@@ -157,9 +164,10 @@ where
     {
         Ok(application_context) => env.auto_local(application_context),
         Err(error) => {
-            // This logs the exception and clears it, so the thread's next JNI call still works.
+            // We log the exception and clear it, so this thread's next JNI call still works.
             if matches!(error, Error::JavaException) {
                 let _ = env.exception_describe();
+                let _ = env.exception_clear();
             }
             return Err(error);
         }
