@@ -7,13 +7,13 @@
 //! [ndk-context]: https://docs.rs/ndk-context/latest/ndk_context/
 //! [`AndroidContext`]: https://docs.rs/ndk-context/latest/ndk_context/struct.AndroidContext.html
 
-use std::{collections::BTreeSet, panic::catch_unwind, sync::{Mutex, PoisonError}};
+use std::{panic::catch_unwind, sync::{Mutex, PoisonError}};
 use crate::{Error, JNIEnv, JObject, RawIntent, RawJob, ToolkitComponents};
 
 // ndk-context hosts ship no components that hand intents or jobs to Rust, so nothing calls a handler.
 // We only keep the keys, to turn away a second handler for the same action or job id.
-static INTENT_ACTIONS: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
-static JOB_IDS: Mutex<BTreeSet<i32>> = Mutex::new(BTreeSet::new());
+static INTENT_ACTIONS: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+static JOB_IDS: Mutex<Vec<i32>> = Mutex::new(Vec::new());
 
 pub fn with_activity_inner<F, R>(f: F) -> crate::Result<R>
 where
@@ -39,11 +39,11 @@ pub fn register_intent_handler(
     action: &'static str,
     _handler: impl Fn(RawIntent) + Send + Sync + 'static,
 ) -> bool {
-    INTENT_ACTIONS.lock().unwrap_or_else(PoisonError::into_inner).insert(action)
+    register_key(&INTENT_ACTIONS, action)
 }
 
 pub fn register_job_handler(job_id: i32, _handler: impl Fn(RawJob) + Send + Sync + 'static) -> bool {
-    JOB_IDS.lock().unwrap_or_else(PoisonError::into_inner).insert(job_id)
+    register_key(&JOB_IDS, job_id)
 }
 
 /// Runs `f` with the JNI env and ndk-context's context, or errors with `null_error` if there's none.
@@ -56,4 +56,14 @@ where
     let android_context = catch_unwind(ndk_context::android_context)
         .map_err(|_| Error::NullPtr(null_error))?;
     crate::with_context(android_context.vm().cast(), android_context.context().cast(), null_error, f)
+}
+
+/// Adds `key` to `keys`, or returns false if it's already there.
+fn register_key<K: PartialEq>(keys: &Mutex<Vec<K>>, key: K) -> bool {
+    let mut keys = keys.lock().unwrap_or_else(PoisonError::into_inner);
+    if keys.contains(&key) {
+        return false;
+    }
+    keys.push(key);
+    true
 }
