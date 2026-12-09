@@ -4,7 +4,7 @@
 
 use makepad_android_state as makepad;
 use crate::{
-    IntentSource, JNIEnv, JObject, JobHandle, KeepAliveHandle,
+    JNIEnv, JObject, JobHandle, KeepAliveHandle,
     RawIntent, RawJob, ToolkitComponents,
 };
 
@@ -44,17 +44,10 @@ pub fn register_intent_handler(
     handler: impl Fn(RawIntent) + Send + Sync + 'static,
 ) -> bool {
     makepad::register_intent_handler(action, move |raw| {
-        let makepad::RawIntent { env, intent, source, keep_alive } = raw;
-        let source = match source {
-            makepad::IntentSource::Receiver => IntentSource::Receiver,
-            makepad::IntentSource::Activity => IntentSource::Activity,
-            // A newer makepad-android-state's source, which our `IntentSource` has no variant for.
-            _ => return,
-        };
+        let makepad::RawIntent { env, intent, keep_alive } = raw;
         handler(RawIntent {
             env: env.cast(),
             intent: intent.cast(),
-            source,
             keep_alive: keep_alive.map(|keep_alive| {
                 Box::new(KeepAlive(keep_alive)) as Box<dyn KeepAliveHandle>
             }),
@@ -64,8 +57,6 @@ pub fn register_intent_handler(
 
 pub fn register_job_handler(job_id: i32, handler: impl Fn(RawJob) + Send + Sync + 'static) -> bool {
     makepad::register_job_handler(job_id, move |raw| handler(RawJob {
-        job_id: raw.job_id,
-        is_expedited: raw.is_expedited,
         handle: Box::new(Job(raw.handle)),
     }))
 }

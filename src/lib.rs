@@ -89,23 +89,12 @@ pub fn get_toolkit_components() -> Option<ToolkitComponents> {
     inner::get_toolkit_components()
 }
 
-/// Which kind of component received an intent.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum IntentSource {
-    /// The [`ToolkitComponents::receiver`] got a broadcast.
-    Receiver,
-    /// The [`ToolkitComponents::activity`] was started, as a notification tap does.
-    Activity,
-}
-
 /// An intent a toolkit component received.
 ///
 /// `env` and `intent` are only valid during the handler call.
 pub struct RawIntent {
     pub env: *mut sys::JNIEnv,
     pub intent: sys::jobject,
-    pub source: IntentSource,
     /// `Some` for receiver deliveries, and keeps the process running until it's dropped.
     pub keep_alive: Option<Box<dyn KeepAliveHandle>>,
 }
@@ -119,8 +108,6 @@ pub trait KeepAliveHandle: Send + Sync + 'static {
 
 /// A job the toolkit's job service started for a registered job id.
 pub struct RawJob {
-    pub job_id: i32,
-    pub is_expedited: bool,
     pub handle: Box<dyn JobHandle>,
 }
 
