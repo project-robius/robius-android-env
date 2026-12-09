@@ -19,7 +19,7 @@ This crate exists for two kinds of downstream users:
 * `with_activity()`: the JNI env and the current Activity.
 * `with_application_context()`: the JNI env and the app's Application context,
   which on Makepad also works with no Activity, e.g. in a process started for a broadcast.
-* `intent_components()`, `register_intent_handler()` and `register_job_handler()`:
+* `get_toolkit_components()`, `register_intent_handler()` and `register_job_handler()`:
   the UI toolkit's Android components that hand intents and jobs to Rust, if it ships any.
 
 ## Supported UI toolkits

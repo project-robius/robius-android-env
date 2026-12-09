@@ -7,16 +7,13 @@
 //! [ndk-context]: https://docs.rs/ndk-context/latest/ndk_context/
 //! [`AndroidContext`]: https://docs.rs/ndk-context/latest/ndk_context/struct.AndroidContext.html
 
-use std::{panic::catch_unwind, sync::{Mutex, PoisonError}};
-use crate::{Error, IntentComponents, JavaVM, JNIEnv, JObject, RawIntent, RawJob};
+use std::{collections::BTreeSet, panic::catch_unwind, sync::{Mutex, PoisonError}};
+use crate::{Error, JNIEnv, JObject, RawIntent, RawJob, ToolkitComponents};
 
-type IntentHandler = Box<dyn Fn(RawIntent) + Send + Sync>;
-type JobHandler = Box<dyn Fn(RawJob) + Send + Sync>;
-
-// Nothing calls these, since ndk-context hosts ship no components that hand intents or jobs
-// to Rust. We keep them so a second handler for the same action or job id is turned away.
-static INTENT_HANDLERS: Mutex<Vec<(&'static str, IntentHandler)>> = Mutex::new(Vec::new());
-static JOB_HANDLERS: Mutex<Vec<(i32, JobHandler)>> = Mutex::new(Vec::new());
+// ndk-context hosts ship no components that hand intents or jobs to Rust, so nothing calls a handler.
+// We only keep the keys, to turn away a second handler for the same action or job id.
+static INTENT_ACTIONS: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
+static JOB_IDS: Mutex<BTreeSet<i32>> = Mutex::new(BTreeSet::new());
 
 pub fn with_activity_inner<F, R>(f: F) -> crate::Result<R>
 where
@@ -34,19 +31,19 @@ where
     })?
 }
 
-pub fn intent_components() -> Option<IntentComponents> {
+pub fn get_toolkit_components() -> Option<ToolkitComponents> {
     None
 }
 
 pub fn register_intent_handler(
     action: &'static str,
-    handler: impl Fn(RawIntent) + Send + Sync + 'static,
+    _handler: impl Fn(RawIntent) + Send + Sync + 'static,
 ) -> bool {
-    register_handler(&INTENT_HANDLERS, action, Box::new(handler))
+    INTENT_ACTIONS.lock().unwrap_or_else(PoisonError::into_inner).insert(action)
 }
 
-pub fn register_job_handler(job_id: i32, handler: impl Fn(RawJob) + Send + Sync + 'static) -> bool {
-    register_handler(&JOB_HANDLERS, job_id, Box::new(handler))
+pub fn register_job_handler(job_id: i32, _handler: impl Fn(RawJob) + Send + Sync + 'static) -> bool {
+    JOB_IDS.lock().unwrap_or_else(PoisonError::into_inner).insert(job_id)
 }
 
 /// Runs `f` with the JNI env and ndk-context's context, or errors with `null_error` if there's none.
@@ -58,25 +55,5 @@ where
     // which we turn into an error unless panics abort.
     let android_context = catch_unwind(ndk_context::android_context)
         .map_err(|_| Error::NullPtr(null_error))?;
-    if android_context.context().is_null() {
-        return Err(Error::NullPtr(null_error));
-    }
-    // SAFETY: we have no option but to trust the pointers from ndk-context.
-    let (vm, context) = unsafe { (
-        JavaVM::from_raw(android_context.vm().cast())?,
-        JObject::from_raw(android_context.context().cast()),
-    )};
-
-    let mut env = vm.attach_current_thread_permanently()?;
-    Ok(f(&mut env, &context))
-}
-
-/// Adds `handler` for `key`, or returns false if `key` already has one.
-fn register_handler<K: PartialEq, H>(handlers: &Mutex<Vec<(K, H)>>, key: K, handler: H) -> bool {
-    let mut handlers = handlers.lock().unwrap_or_else(PoisonError::into_inner);
-    if handlers.iter().any(|(registered, _)| *registered == key) {
-        return false;
-    }
-    handlers.push((key, handler));
-    true
+    crate::with_context(android_context.vm().cast(), android_context.context().cast(), null_error, f)
 }
