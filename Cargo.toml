@@ -1,6 +1,6 @@
 [package]
 name = "robius-android-env"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 authors = [
     "Kevin Boos <kevinaboos@gmail.com>",
@@ -17,7 +17,7 @@ repository = "https://github.com/project-robius/robius-android-env"
 
 [dependencies]
 jni = "0.21.1"
-makepad-android-state = { version = "0.1.0", optional = true }
+makepad-android-state = { version = "0.1.1", optional = true }
 ndk-context = {version = "0.1.0", optional = true }
 
 [features]
@@ -25,3 +25,7 @@ default = ["ndk-context"]
 ## Set this feature when building a Makepad app.
 makepad = ["dep:makepad-android-state"]
 ndk-context = ["dep:ndk-context"]
+
+## makepad-android-state 0.1.1 isn't on crates.io yet.
+[patch.crates-io]
+makepad-android-state = { git = "https://github.com/kevinaboos/makepad", branch = "notifications_robrix" }

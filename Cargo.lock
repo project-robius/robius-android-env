@@ -60,9 +60,8 @@ checksum = "90ed8c1e510134f979dbc4f070f87d4313098b704861a105fe34231c70a3901c"
 
 [[package]]
 name = "makepad-android-state"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dd004cda8be459fd76954218b76a1249a079fb9360bbca4e724cb7ddb2962857"
+version = "0.1.1"
+source = "git+https://github.com/kevinaboos/makepad?branch=notifications_robrix#ca6bf7440710c73fc8dc102222d1e4f0c51443ca"
 dependencies = [
  "makepad-jni-sys",
 ]
@@ -105,7 +104,7 @@ dependencies = [
 
 [[package]]
 name = "robius-android-env"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "jni",
  "makepad-android-state",

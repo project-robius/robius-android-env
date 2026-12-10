@@ -1,12 +1,82 @@
-use makepad_android_state::{get_activity, get_java_vm};
+//! The implementation for Makepad, which keeps its Android state in [makepad-android-state].
+//!
+//! [makepad-android-state]: https://docs.rs/makepad-android-state/latest/makepad_android_state/
+
+use makepad_android_state as makepad;
+use crate::{
+    JNIEnv, JObject, JobHandle, KeepAliveHandle,
+    RawIntent, RawJob, ToolkitComponents,
+};
 
 pub fn with_activity_inner<F, R>(f: F) -> crate::Result<R>
 where
-    F: for<'a, 'b, 'c, 'd> FnOnce(&'a mut crate::JNIEnv<'b>, &'c crate::JObject<'d>) -> R,
+    F: for<'a, 'b, 'c, 'd> FnOnce(&'a mut JNIEnv<'b>, &'c JObject<'d>) -> R,
 {
-    let jvm = unsafe { crate::JavaVM::from_raw(get_java_vm().cast()) }?;
-    let mut jni_env = jvm.attach_current_thread_permanently()?;
+    crate::with_context(makepad::get_java_vm().cast(), makepad::get_activity().cast(), "activity", f)
+}
 
-    let activity = unsafe { crate::JObject::from_raw(get_activity().cast()) };
-    Ok(f(&mut jni_env, &activity))
+pub fn with_application_context_inner<F, R>(f: F) -> crate::Result<R>
+where
+    F: for<'a, 'b, 'c, 'd> FnOnce(&'a mut JNIEnv<'b>, &'c JObject<'d>) -> R,
+{
+    let vm = makepad::get_java_vm().cast();
+    let application_context = makepad::get_application_context();
+    if application_context.is_null() {
+        // An older makepad-platform never sets it, so we get it from the current activity.
+        let activity = makepad::get_activity().cast();
+        return crate::with_context(vm, activity, "application context", |env, activity| {
+            crate::with_application_context_of(env, activity, f)
+        })?;
+    }
+    crate::with_context(vm, application_context.cast(), "application context", f)
+}
+
+pub fn get_toolkit_components() -> Option<ToolkitComponents> {
+    Some(ToolkitComponents {
+        receiver: makepad::INTENT_RECEIVER_CLASS,
+        activity: makepad::INTENT_ACTIVITY_CLASS,
+        job_service: makepad::JOB_SERVICE_CLASS,
+    })
+}
+
+pub fn register_intent_handler(
+    action: &'static str,
+    handler: impl Fn(RawIntent) + Send + Sync + 'static,
+) -> bool {
+    makepad::register_intent_handler(action, move |raw| {
+        let makepad::RawIntent { env, intent, keep_alive } = raw;
+        handler(RawIntent {
+            env: env.cast(),
+            intent: intent.cast(),
+            keep_alive: keep_alive.map(|keep_alive| {
+                Box::new(KeepAlive(keep_alive)) as Box<dyn KeepAliveHandle>
+            }),
+        });
+    })
+}
+
+pub fn register_job_handler(job_id: i32, handler: impl Fn(RawJob) + Send + Sync + 'static) -> bool {
+    makepad::register_job_handler(job_id, move |raw| handler(RawJob {
+        handle: Box::new(Job(raw.handle)),
+    }))
+}
+
+struct KeepAlive(Box<dyn makepad::KeepAliveHandle>);
+
+impl KeepAliveHandle for KeepAlive {
+    fn on_expiring(&self, f: Box<dyn FnOnce() + Send>) {
+        self.0.on_expiring(f);
+    }
+}
+
+struct Job(Box<dyn makepad::JobHandle>);
+
+impl JobHandle for Job {
+    fn on_stopping(&self, f: Box<dyn FnOnce() + Send>) {
+        self.0.on_stopping(f);
+    }
+
+    fn finish(self: Box<Self>, retry: bool) {
+        self.0.finish(retry);
+    }
 }

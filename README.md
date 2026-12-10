@@ -15,6 +15,13 @@ This crate exists for two kinds of downstream users:
 2. The platform feature "middleware" crates that need to access the current activity
    and JNI environment from Rust code in order to interact with the Android platform.
 
+## What middleware crates get
+* `with_activity()`: the JNI env and the current Activity.
+* `with_application_context()`: the JNI env and the app's Application context,
+  which on Makepad also works with no Activity, e.g. in a process started for a broadcast.
+* `get_toolkit_components()`, `register_intent_handler()` and `register_job_handler()`:
+  the UI toolkit's Android components that hand intents and jobs to Rust, if it ships any.
+
 ## Supported UI toolkits
 * [Makepad]: enable the `makepad` Cargo feature.
 * UI toolkits compatible with [ndk-context]: supported by default.
@@ -25,6 +32,8 @@ For any other UI toolkits that support [ndk-context], you don't need to enable a
 However, either your application code or the UI toolkit must manually initialize the Android context
 owned by [ndk-context], i.e., by invoking [`initialize_android_context()`](https://docs.rs/ndk-context/latest/ndk_context/fn.initialize_android_context.html).
 Some UI toolkits automatically do this for you, typically via the [ndk-glue] crate.
+While it isn't set, ndk-context panics when asked for it; this crate catches that
+and returns an error instead, unless your app sets `panic = "abort"`.
 
 [Makepad]: https://github.com/makepad/makepad/
 [ndk-context]: https://docs.rs/ndk-context/latest/ndk_context/
