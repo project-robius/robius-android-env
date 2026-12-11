@@ -15,6 +15,11 @@ where
     crate::with_context(makepad::get_java_vm().cast(), makepad::get_activity().cast(), "activity", f)
 }
 
+/// Makepad keeps track of its own Activity, so there's nothing to do.
+pub unsafe fn set_activity_inner(_activity: *mut std::ffi::c_void) -> crate::Result<()> {
+    Ok(())
+}
+
 pub fn with_application_context_inner<F, R>(f: F) -> crate::Result<R>
 where
     F: for<'a, 'b, 'c, 'd> FnOnce(&'a mut JNIEnv<'b>, &'c JObject<'d>) -> R,

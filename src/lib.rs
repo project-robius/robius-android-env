@@ -11,7 +11,8 @@
 //!    and JNI environment from Rust code in order to interact with the Android platform.
 //!
 //! ## What middleware crates get
-//! * [`with_activity()`]: the JNI env and the current Activity.
+//! * [`with_activity()`]: the JNI env and the current Activity,
+//!   which some apps must provide using [`set_activity()`].
 //! * [`with_application_context()`]: the JNI env and the app's Application context,
 //!   which on Makepad also works with no Activity, e.g. in a process started for a broadcast.
 //! * [`get_toolkit_components()`], [`register_intent_handler()`] and [`register_job_handler()`]:
@@ -19,7 +20,8 @@
 //!
 //! ## Supported UI toolkits
 //! * [Makepad]: enable the `makepad` Cargo feature.
-//! * UI toolkits compatible with [ndk-context]: supported by default.
+//! * UI toolkits compatible with [ndk-context]: supported by default,
+//!   but apps that use [android-activity] must call [`set_activity()`] (see below).
 //! * Others coming soon! (in the meantime, see below)
 //!
 //! ## Usage of this crate for other UI toolkits
@@ -30,7 +32,12 @@
 //! While it isn't set, ndk-context panics when asked for it; this crate catches that
 //! and returns an error instead, unless your app sets `panic = "abort"`.
 //!
+//! [android-activity] 0.6.1 and later only give [ndk-context] the Application, not the Activity.
+//! If your app uses it (e.g., through winit, egui, or Bevy), call [`set_activity()`] in `android_main`,
+//! or else [`with_activity()`] returns an error.
+//!
 //! [Makepad]: https://github.com/makepad/makepad/
+//! [android-activity]: https://docs.rs/android-activity/latest/android_activity/
 //! [ndk-context]: https://docs.rs/ndk-context/latest/ndk_context/
 //! [ndk-glue]: https://crates.io/crates/ndk-glue
 
@@ -51,13 +58,39 @@ pub mod sys {
 
 /// Runs `f` with the JNI env and the current Activity.
 ///
-/// Errors with `Error::NullPtr("activity")` if there's none, e.g. in a process started for a broadcast,
+/// Errors with `Error::NullPtr("activity")` if there's none, e.g. in a process started for a broadcast
+/// or if the app needs to call [`set_activity()`] first,
 /// or with `Error::JavaException`, leaving it pending, if this thread already has one.
 pub fn with_activity<F, R>(f: F) -> Result<R>
 where
     F: for<'a, 'b, 'c, 'd> FnOnce(&'a mut JNIEnv<'b>, &'c JObject<'d>) -> R,
 {
     inner::with_activity_inner(f)
+}
+
+/// Sets the Activity that [`with_activity()`] uses, for toolkits that only give ndk-context a Context.
+///
+/// `android-activity` 0.6.1 and later give ndk-context the Application instead of the Activity,
+/// so an app that uses it (e.g., through winit, egui, or Bevy) must call this in `android_main`:
+///
+/// ```ignore
+/// #[unsafe(no_mangle)]
+/// fn android_main(app: android_activity::AndroidApp) {
+///     // SAFETY: `app` keeps this reference to its Activity valid.
+///     unsafe { robius_android_env::set_activity(app.activity_as_ptr()) }.unwrap();
+///     // ...
+/// }
+/// ```
+///
+/// When Android recreates the Activity, e.g., after a rotation, `android_main` runs again
+/// and sets the new one. We only keep a weak reference, so the old one can still be freed.
+///
+/// On Makepad, this does nothing, as it keeps track of its own Activity.
+///
+/// # Safety
+/// `activity` must be a valid JNI reference for the duration of this call.
+pub unsafe fn set_activity(activity: *mut std::ffi::c_void) -> Result<()> {
+    unsafe { inner::set_activity_inner(activity) }
 }
 
 /// Runs `f` with the JNI env and the app's Application context, which on Makepad needs no Activity.
